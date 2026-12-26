@@ -42,6 +42,19 @@ upnp_set_listener(function(r) {
 
 All 20 functions, the enums and the result struct: [docs/API.md](docs/API.md).
 
+## When to use it
+
+**A good choice for:**
+
+- Letting a player host a game at home: the router opens the port, with no settings to change by hand.
+- Telling the player clearly when it can't work, so the game can offer another way.
+
+**Better with something else:**
+
+- Players on mobile networks, or whose router refuses: an open port isn't enough there, so use GMWebRTC with a relay.
+- Games on one home network: GameMaker's own network functions work without opening any port.
+- Bigger online games: a rented server is reachable by everybody. No real router was tested yet, only pretend ones.
+
 ## Install
 
 Copy into your project, from `source/GMUPnP_gml`: the extensions `GMUPnP` and `ExtensionCore`, and the scripts
