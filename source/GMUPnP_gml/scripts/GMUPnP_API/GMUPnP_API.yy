@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMUPnP_API",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMUPnP_API",
+  "parent":{"name":"GMUPnP","path":"folders/GMUPnP.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

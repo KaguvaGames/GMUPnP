@@ -1,0 +1,291 @@
+[gml_api]
+module GMUPnP;
+// GMUPnP: opens a port on the player's router so other players can reach a game they host.
+// It speaks the three ways home routers offer for this:
+//  - UPnP IGD (the most common): found with an SSDP search on the local network (miniupnpc);
+//  - PCP (RFC 6887) and its older form NAT-PMP (RFC 6886), mostly Apple and some other routers (libnatpmp + our PCP).
+//
+// How a host uses it:
+//  1. upnp_add_port(UpnpProtocol.Udp, 7777, 0, 0, "My Game", on_done): finds the router by itself the first time, asks
+//     it to send outside traffic for port 7777 to this device, and keeps the mapping alive while the game runs.
+//  2. on_done(result) says whether it worked (result.success), the port players outside should use
+//     (result.external_port) and the address to give them (result.external_ip).
+//  3. upnp_remove_port, or nothing: every mapping this game added is removed when the game ends (upnp_shutdown).
+//
+// Every upnp_* function that talks to the router returns at once with a request number (> 0) or a negative UpnpError,
+// and calls its callback exactly once with a UpnpResult, also when it fails (the error is in result.error). Callbacks
+// come on the game's thread, a frame or more later, in the order the requests were made. Things that happen later by
+// themselves (a mapping renewed or lost) go to the function given to upnp_set_listener.
+//
+// Not every router helps: UPnP may be switched off, the router may refuse, or the player may be behind a second router
+// or the internet provider's own NAT (CGNAT). GMUPnP says which (UpnpError, result.double_nat); a game should then fall
+// back to a relay or another way to connect. In a browser (HTML5) every function answers NotSupported.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------------------------------------------------
+
+[global, bind = typed_gml]
+enum UpnpError : int32
+{
+    Ok = 0,
+    InvalidArgument = -1,   // a port out of 1..65535, an unknown protocol, a bad address in UpnpOptions
+    NotSupported = -2,      // not on this platform (HTML5)
+    Busy = -3,              // too many requests waiting (64): wait for some callbacks first
+    NoRouter = -4,          // no router answered: UPnP / NAT-PMP / PCP is off, or the network has none
+    Refused = -5,           // the router answered but said no (not allowed, out of resources, ...): see message
+    Conflict = -6,          // the external port is already mapped to another device
+    NotFound = -7,          // upnp_remove_port: no such mapping
+    Timeout = -8,           // the router stopped answering in the middle of a request
+    Failed = -9,            // anything else (a network error on this device): see message
+    Cancelled = -10         // upnp_shutdown came before the request was done
+}
+
+// Which way GMUPnP talks to the router
+[global, bind = typed_gml]
+enum UpnpRouterType : int32
+{
+    None = 0,       // no router found (yet)
+    Igd = 1,        // UPnP Internet Gateway Device
+    Pcp = 2,        // Port Control Protocol
+    NatPmp = 3      // NAT Port Mapping Protocol
+}
+
+[global, bind = typed_gml]
+enum UpnpProtocol : int32
+{
+    Tcp = 1,
+    Udp = 2
+}
+
+// Bits for UpnpOptions.router_types
+[global, bind = typed_gml]
+enum UpnpRouterTypeMask : int32
+{
+    Igd = 1,
+    Pcp = 2,
+    NatPmp = 4,
+    All = 7
+}
+
+[global, bind = typed_gml]
+enum UpnpState : int32
+{
+    Idle = 0,           // nothing asked yet (or after upnp_set_options / upnp_shutdown)
+    Discovering = 1,    // looking for the router
+    Ready = 2,          // a router was found: upnp_get_router_type says which
+    NoRouter = 3        // the last search found none
+}
+
+// UpnpResult.kind: which request (or which background event) the result is for
+[global, bind = typed_gml]
+enum UpnpResultKind : int32
+{
+    Discover = 1,
+    ExternalIp = 2,
+    AddPort = 3,
+    RemovePort = 4,
+    ListPorts = 5,
+    RemoveAll = 6,
+    Renewed = 7,        // listener: a mapping was renewed (lifetime runs again)
+    RenewFailed = 8,    // listener: the router did not renew it; GMUPnP tries again, the mapping may be gone
+    Lost = 9            // listener: renewing failed until the mapping ran out; it is no longer counted as ours
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Structs
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Settings for upnp_set_options. Every field may be left out
+[global]
+class `[[UpnpOptions]]` prototype Object
+{
+    // How long to wait for routers to answer a search, in milliseconds. Default 2000 (100..10000)
+    [field, type_hint = `int32?`]
+    property timeout_ms : gmval { get; set; }
+    // Which ways to try, UpnpRouterTypeMask bits. Default All. When several answer, IGD is used first, then PCP, then
+    // NAT-PMP
+    [field, type_hint = `int32?`]
+    property router_types : gmval { get; set; }
+    // The router's address for PCP and NAT-PMP ("192.168.0.1"). Default: the device's default gateway
+    [field, type_hint = `string?`]
+    property gateway : gmval { get; set; }
+    // The router's UPnP description URL ("http://192.168.0.1:5000/rootDesc.xml"): skips the SSDP search
+    [field, type_hint = `string?`]
+    property igd_url : gmval { get; set; }
+    // The local address (or interface name, on Linux) to send the SSDP search from. Default: the system's choice
+    [field, type_hint = `string?`]
+    property multicast_if : gmval { get; set; }
+    // The local address the router should forward to. Default: this device's address on the router's network. Set it
+    // to forward to another computer of the same network (a dedicated server)
+    [field, type_hint = `string?`]
+    property internal_client : gmval { get; set; }
+    // false: mappings are not renewed by themselves (they end after their lifetime). Default true
+    [field, type_hint = `bool?`]
+    property auto_renew : gmval { get; set; }
+}
+
+// One port mapping on the router
+[global]
+class `[[UpnpMapping]]` prototype Object
+{
+    // UpnpProtocol
+    [field] property protocol : int32 { get; set; }
+    [field] property external_port : int32 { get; set; }
+    [field] property internal_port : int32 { get; set; }
+    // The local address the router forwards to
+    [field] property internal_client : string { get; set; }
+    [field] property description : string { get; set; }
+    // Seconds left before the router drops it (0 = permanent, or not known)
+    [field] property lifetime : int32 { get; set; }
+    [field] property enabled : bool { get; set; }
+    // true when this game added it (and will remove it at the end)
+    [field] property mine : bool { get; set; }
+}
+
+// What every callback gets
+[global]
+class `[[UpnpResult]]` prototype Object
+{
+    // UpnpResultKind
+    [field] property kind : int32 { get; set; }
+    // The number the request returned (0 for listener events)
+    [field] property request : int32 { get; set; }
+    // true when it worked; else error (a UpnpError) and message say why
+    [field] property success : bool { get; set; }
+    [field] property error : int32 { get; set; }
+    [field] property message : string { get; set; }
+    // The router used (UpnpRouterType) and what is known about it
+    [field] property router_type : int32 { get; set; }
+    // The router's name and model from its UPnP description ("" for PCP / NAT-PMP)
+    [field] property router_name : string { get; set; }
+    // The router's address on the local network
+    [field] property router_address : string { get; set; }
+    // This device's address on the router's network
+    [field] property local_address : string { get; set; }
+    // The router's outside address: what players elsewhere connect to ("" when not known)
+    [field] property external_ip : string { get; set; }
+    // true when external_ip is itself a private or CGNAT address: there is another NAT in front of this router, so
+    // players on the internet probably still cannot connect. Use a relay or another way to connect then
+    [field] property double_nat : bool { get; set; }
+    // AddPort, RemovePort, Renewed, RenewFailed, Lost: the mapping (UpnpProtocol, ports, the address forwarded to)
+    [field] property protocol : int32 { get; set; }
+    [field] property external_port : int32 { get; set; }
+    [field] property internal_port : int32 { get; set; }
+    [field] property internal_client : string { get; set; }
+    [field] property description : string { get; set; }
+    // Seconds the router granted (0 = permanent: this router only keeps mappings until it is told to remove them)
+    [field] property lifetime : int32 { get; set; }
+    // RemoveAll: how many mappings were removed. ListPorts: how many are listed
+    [field] property count : int32 { get; set; }
+    // ListPorts: the mappings. IGD routers list every mapping they have; PCP and NAT-PMP cannot be asked, so only
+    // this game's own are listed for them
+    [field, type_hint = `UpnpMapping[]`]
+    property mappings : gmval { get; set; }
+    // How long the request took, in milliseconds
+    [field] property elapsed_ms : int32 { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// General
+// ---------------------------------------------------------------------------------------------------------------------
+
+// "GMUPnP 1.0.0 (miniupnpc 2.3.5, libnatpmp 20230423)"; "GMUPnP 1.0.0 (browser)" in a browser
+[global, bind = typed_gml]
+function upnp_get_version() : string;
+
+// Why the last call that failed failed ("" after a call that worked)
+[global, bind = typed_gml]
+function upnp_last_error() : string;
+
+// true where GMUPnP can work: Windows, macOS, Linux, Android, iOS. false in a browser
+[global, bind = typed_gml]
+function upnp_is_supported() : bool;
+
+// Changes the settings (see UpnpOptions). Forgets the router found before, so the next request searches again.
+// Returns a UpnpError
+[global, bind = typed_gml]
+function upnp_set_options([type_hint = `UpnpOptions?`] options : gmval) : int32;
+
+// on_event(UpnpResult) gets the things that happen by themselves: Renewed, RenewFailed, Lost. Replaces the listener
+// set before. Returns a UpnpError
+[global, bind = typed_gml]
+function upnp_set_listener(on_event : func) : int32;
+
+// No more listener events
+[global, bind = typed_gml]
+function upnp_clear_listener() : int32;
+
+// Removes every mapping this game added (waits for the router up to about 3 seconds in all), cancels the requests
+// that wait (their callbacks get Cancelled) and stops GMUPnP's thread. Called by itself when the game ends; GMUPnP
+// starts again by itself at the next request
+[global, bind = typed_gml]
+function upnp_shutdown() : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Requests to the router (each calls on_done(UpnpResult) once)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Looks for the router again (the other requests do it by themselves the first time). on_done gets router_type,
+// router_name, router_address, local_address, external_ip and double_nat. Returns the request number or a UpnpError
+[global, bind = typed_gml]
+function upnp_discover(on_done : func) : int32;
+
+// Asks the router for its outside address: on_done gets external_ip and double_nat
+[global, bind = typed_gml]
+function upnp_get_external_ip(on_done : func) : int32;
+
+// Asks the router to forward an outside port to internal_port of this device.
+//  protocol: UpnpProtocol.Tcp or Udp (call twice for both).
+//  external_port: the outside port; 0 = the same number as internal_port. If that one is taken by another device,
+//      0 also tries the next ports (up to 8 more); a port you name is used or fails with Conflict.
+//  lifetime: seconds the router keeps it; 0 = 3600. GMUPnP renews it before it runs out while the game runs
+//      (UpnpOptions.auto_renew), and removes it when the game ends.
+//  description: shown in the router's list ("" = "GMUPnP"). Up to 64 characters are sent.
+// on_done gets success, external_ip, external_port, internal_port, internal_client and lifetime.
+[global, bind = typed_gml]
+function upnp_add_port(protocol : int32, internal_port : int32, external_port : int32, lifetime : int32, description : string, on_done : func) : int32;
+
+// Removes a mapping by its outside port. Also works for mappings another program made on this device (IGD)
+[global, bind = typed_gml]
+function upnp_remove_port(protocol : int32, external_port : int32, on_done : func) : int32;
+
+// Lists the router's mappings (result.mappings, result.count)
+[global, bind = typed_gml]
+function upnp_list_ports(on_done : func) : int32;
+
+// Removes every mapping this game added (result.count = how many)
+[global, bind = typed_gml]
+function upnp_remove_all(on_done : func) : int32;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What is known now (no waiting)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// A UpnpState
+[global, bind = typed_gml]
+function upnp_get_state() : int32;
+
+// A UpnpRouterType
+[global, bind = typed_gml]
+function upnp_get_router_type() : int32;
+
+// The last outside address the router gave ("" before)
+[global, bind = typed_gml]
+function upnp_get_external_ip_cached() : string;
+
+// This device's address on the router's network ("" before a router was found)
+[global, bind = typed_gml]
+function upnp_get_local_address() : string;
+
+// The router's address ("" before one was found)
+[global, bind = typed_gml]
+function upnp_get_router_address() : string;
+
+// How many mappings this game has on the router now
+[global, bind = typed_gml]
+function upnp_get_mapping_count() : int32;
+
+// Requests waiting or running
+[global, bind = typed_gml]
+function upnp_get_pending_count() : int32;

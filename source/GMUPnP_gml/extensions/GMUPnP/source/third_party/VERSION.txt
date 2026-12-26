@@ -1,0 +1,11 @@
+The libraries in this folder, from their official downloads (http://miniupnp.free.fr/files/):
+
+miniupnpc-2.3.5.tar.gz       sha256 b9a1e57233216c5f62572de6d628e73e910f50cdb71e9c0eb89b169ce154d256
+libnatpmp-20230423.tar.gz    sha256 0684ed2c8406437e7519a1bd20ea83780db871b3a3a5d752311ba3e889dbfc70
+
+Kept: the library sources and headers (not the command-line tools, tests or Python module), README and LICENSE.
+Ours: config/miniupnpcstrings.h (instead of the one CMake/make writes) and CMakeLists.txt. libnatpmp's getgateway.c is
+not used: src/native/upnp_gateway.cpp gives getdefaultgateway(), also for Android and iOS.
+
+For the self-test only (not in this repository): miniupnpd-2.3.14.tar.gz
+sha256 8f17c6a4ac9044dd50c7e37b402d8bcebeba00e6097bfa7912de0148b2f2d7de
