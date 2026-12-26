@@ -223,7 +223,7 @@ Asks the router to forward an outside port to internal_port of this device.
 - protocol: UpnpProtocol.Tcp or Udp (call twice for both).
 - external_port: the outside port; 0 = the same number as internal_port. If that one is taken by another device,
      0 also tries the next ports (up to 8 more); a port you name is used or fails with Conflict.
-- lifetime: seconds the router keeps it; 0 = 3600. GMUPnP renews it before it runs out while the game runs
+- lifetime: seconds the router keeps it; 0 = 3600 (600 on Android and iOS). GMUPnP renews it before it runs out while the game runs
      (UpnpOptions.auto_renew), and removes it when the game ends.
 - description: shown in the router's list ("" = "GMUPnP"). Up to 64 characters are sent.
 on_done gets success, external_ip, external_port, internal_port, internal_client and lifetime.

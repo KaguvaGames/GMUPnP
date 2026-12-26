@@ -7,8 +7,10 @@
 // of discovery, outside address, two mappings, listing and removal with each kind of router: UPnP IGD, PCP and NAT-PMP.
 // With mode=tunnel (other platforms, through an SSH tunnel to the same simulated router) it runs the IGD round with
 // igd_url and internal_client. Both leave one mapping open for upnp_shutdown to remove when the game ends; the harness
-// then checks the router. Values come from GMUPNP_<NAME> environment variables or name=value words in demo_switches.txt:
-// mode, igd_url, internal_client, expect_ip.
+// then checks the router. With mode=fake (phones, and any machine on a real home network) it runs the rounds of all three
+// kinds against the small router of scr_fake_router inside the app on 127.0.0.1: every option names that address, so
+// GMUPnP sends no search and never asks the real router anything. Values come from GMUPNP_<NAME> environment variables
+// or name=value words in demo_switches.txt: mode, igd_url, internal_client, expect_ip.
 
 #macro TEST_UDP 27015
 #macro TEST_TCP 27016
@@ -85,6 +87,12 @@ function test_options_router(mask) {
     o.router_types = mask;
     o.timeout_ms = 2000;
     o.auto_renew = true;
+    if (T.mode == "fake") {
+        // only the router inside the app: an igd_url means no SSDP search, a gateway means PCP / NAT-PMP ask only it
+        o.igd_url = fake_router_igd_url();
+        o.gateway = "127.0.0.1";
+        return o;
+    }
     if (T.igd_url != "") o.igd_url = T.igd_url;
     if (T.client != "") o.internal_client = T.client;
     return o;
@@ -102,7 +110,7 @@ function test_begin() {
         lines: [], pass: 0, fail: 0, steps: [], idx: 0, waiting: false, got: undefined, deadline: 0, done: false,
         quit_in: 30, title: "", t0: get_timer(), step_t0: 0, step_pass: 0, step_fail: 0,
         mode: demo_value("mode"), igd_url: demo_value("igd_url"), client: demo_value("internal_client"),
-        expect_ip: demo_value("expect_ip"), answers: 0, busy: 0, cancelled: 0, accepted: 0, events: [],
+        expect_ip: demo_value("mode") == "fake" ? FAKE_WAN : demo_value("expect_ip"), answers: 0, busy: 0, cancelled: 0, accepted: 0, events: [],
         udp_out: 0, tcp_out: 0, press: 0
     };
     if (!test_web() && file_exists("gmupnp_log.txt")) file_delete("gmupnp_log.txt");
@@ -118,10 +126,22 @@ function test_begin() {
             test_add_any_router();
         } else if (global.test.mode == "tunnel") {
             test_add_round(UpnpRouterTypeMask.Igd, UpnpRouterType.Igd);
+        } else if (global.test.mode == "fake") {
+            test_add_fake_start();
+            test_add_round(UpnpRouterTypeMask.Igd, UpnpRouterType.Igd);
+            test_add_round(UpnpRouterTypeMask.Pcp, UpnpRouterType.Pcp);
+            test_add_round(UpnpRouterTypeMask.NatPmp, UpnpRouterType.NatPmp);
+            test_add_any_router();
         }
     }
     test_add_demo();
     if (global.test.mode == "router" || global.test.mode == "tunnel") test_add_final();
+    if (global.test.mode == "fake") test_add_fake_end();
+}
+
+function test_router_mode() {
+    var m = global.test.mode;
+    return m == "router" || m == "tunnel" || m == "fake";
 }
 
 /// One step a frame, or waiting for its answer.
@@ -372,14 +392,17 @@ function test_add_round(mask, kind) {
     test_add(name + ": open TCP", function() {
         test_ok(upnp_add_port(UpnpProtocol.Tcp, TEST_TCP, TEST_TCP_OUT, 0, "GMUPnP test TCP", test_cb) > 0, "accepted");
         return true;
-    }, function(r) {
+    }, method({ kind: kind }, function(r) {
         var T = global.test;
         test_same(r.success, true, "opened");
         test_same(r.protocol, UpnpProtocol.Tcp, "protocol");
         test_ok(r.external_port >= 1, "outside port " + string(r.external_port));
+        // lifetime 0 asks for the default: 600 s on phones, 3600 s elsewhere
+        if (T.mode == "fake" || kind == UpnpRouterType.Igd)
+            test_same(r.lifetime, (os_type == os_android || os_type == os_ios) ? 600 : 3600, "default lifetime");
         test_same(upnp_get_mapping_count(), 2, "two mappings");
         T.tcp_out = r.external_port;
-    });
+    }));
     test_add(name + ": list", function() {
         test_ok(upnp_list_ports(test_cb) > 0, "accepted");
         return true;
@@ -456,7 +479,8 @@ function test_add_final() {
 function test_add_demo() {
     test_add("demo buttons", function() {
         var T = global.test;
-        if (T.mode != "router" && T.mode != "tunnel" && !test_web()) upnp_set_options(test_options_offline(500));
+        if (!test_router_mode() && !test_web()) upnp_set_options(test_options_offline(500));
+        if (T.mode == "fake") upnp_set_options(test_options_router(UpnpRouterTypeMask.All));
         // through the tunnel only the IGD: PCP and NAT-PMP would ask this computer's real router
         if (T.mode == "router") upnp_set_options(test_options_router(UpnpRouterTypeMask.All));
         if (T.mode == "tunnel") upnp_set_options(test_options_router(UpnpRouterTypeMask.Igd));
@@ -468,7 +492,7 @@ function test_add_demo() {
         test_same(D.pressed, array_length(D.buttons), "every button pressed");
         test_same(D.answers, D.pressed, "an answer for each");
         test_ok(array_length(D.log) >= D.pressed, "a log line for each");
-        if (global.test.mode == "router" || global.test.mode == "tunnel") test_ok(D.ok_count >= 5, "router buttons succeeded: " + string(D.ok_count));
+        if (test_router_mode()) test_ok(D.ok_count >= 5, "router buttons succeeded: " + string(D.ok_count));
         else test_ok(D.ok_count == 0 || test_web(), "offline: nothing succeeds");
     }, function() {
         // press the next button when the last one has its answer
@@ -479,6 +503,31 @@ function test_add_demo() {
         D.buttons[T.press].act();
         D.pressed++;
         T.press++;
+        return false;
+    });
+}
+
+// ---- the router inside the app (mode=fake) --------------------------------------------------------------------------
+
+function test_add_fake_start() {
+    test_add("fake router: start", function() {
+        test_ok(fake_router_start(), "HTTP server and UDP port 5351 open on this device");
+        test_log("  fake router at " + fake_router_igd_url() + " and 127.0.0.1:" + string(FAKE_PMP_PORT));
+        return false;
+    });
+}
+
+/// After the demo's Close all: nothing is left on the router, and nothing but this device talked to it.
+function test_add_fake_end() {
+    test_add("fake router: end", function() {
+        var F = global.fake;
+        test_same(array_length(F.maps), 0, "no mapping left on the router");
+        test_same(upnp_get_mapping_count(), 0, "GMUPnP keeps none");
+        test_ok(F.http_requests >= 20, "HTTP requests answered: " + string(F.http_requests));
+        test_ok(F.udp_packets >= 10, "PCP / NAT-PMP packets answered: " + string(F.udp_packets));
+        test_same(F.other_ip, "", "only this device (127.0.0.1) talked to it");
+        test_log("  fake router answered " + string(F.http_requests) + " HTTP requests and " + string(F.udp_packets) + " UDP packets");
+        fake_router_stop();
         return false;
     });
 }

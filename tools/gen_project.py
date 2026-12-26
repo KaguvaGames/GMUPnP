@@ -8,7 +8,7 @@ import os, struct, uuid
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 G = os.path.join(ROOT, "source", "GMUPnP_gml")
 
-EV = {"Create_0": (0, 0), "Step_0": (3, 0), "Step_2": (3, 2), "Draw_0": (8, 0), "Draw_64": (8, 64), "CleanUp_0": (12, 0)}
+EV = {"Create_0": (0, 0), "Step_0": (3, 0), "Step_2": (3, 2), "Draw_0": (8, 0), "Draw_64": (8, 64), "CleanUp_0": (12, 0), "Other_68": (7, 68)}
 ROOMS = {"rm_start": ["obj_app"]}
 KIT_SCRIPTS = ["GMUPnP_API"]
 OURS = []  # objects that belong to GMUPnP, not to the demo

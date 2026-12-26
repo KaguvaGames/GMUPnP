@@ -4,7 +4,8 @@
 #     bash tools/linux/run_linux.sh [output folder]
 # ROUTER=public (or cgnat): runs it instead inside the simulated home network of router_sim.sh (namespace gmu_lan, the
 # router miniupnpd at 10.77.0.1) in mode=router, watches the router's firewall for the port the test leaves open, and
-# checks that the game's final function closed it when the game ended. SHOTS=1 with ROUTER: the demo instead, which
+# checks that the game's final function closed it when the game ended. ROUTER=fake: mode=fake (the router inside the app)
+# in a namespace with only loopback, under strace, listing every address the game talks to. SHOTS=1 with ROUTER: the demo instead, which
 # presses its own buttons and saves gmupnp_shot.png for the README. Needs ~/gmupnp_router on the VM
 # (tools/linux/build_miniupnpd.sh).
 cd "$(dirname "$0")/../.." || exit 1
@@ -21,6 +22,25 @@ grep -q "^compiled" "$OUT/compile.txt" || { echo "COMPILE FAILED"; exit 1; }
 ssh windowspc "type $W\\lx.tar" 2>/dev/null | ssh ubuntuvm 'rm -rf ~/run/gmupnp; mkdir -p ~/run/gmupnp && tar xf - -C ~/run/gmupnp && chmod +x ~/run/gmupnp/GMUPnP && echo GMUPnP > ~/run/gmupnp/.program' 2>/dev/null
 if [ -z "${ROUTER:-}" ]; then
     ssh ubuntuvm 'LXRUN_TIMEOUT=600 lxrun gmupnp GMUPNP_AUTOTEST=1 </dev/null' > "$OUT/linux.txt" 2>/dev/null
+elif [ "$ROUTER" = fake ]; then
+    # mode=fake (the phones' test) in a namespace that has only loopback, under strace: lists every address the game
+    # sent to or connected to, which must all be 127.0.0.1 (or the X display's local socket)
+    ssh ubuntuvm "bash -s" > "$OUT/linux.txt" 2>&1 <<'VM'
+U=$(id -un); UID_=$(id -u); rm -rf ~/.config/GMUPnP
+sudo -n ip netns del gmu_iso 2>/dev/null; sudo -n ip netns add gmu_iso && sudo -n ip netns exec gmu_iso ip link set lo up
+echo "namespace gmu_iso: $(sudo -n ip netns exec gmu_iso ip -o link | awk -F': ' '{print $2}' | tr '\n' ' ')"
+cd ~/run/gmupnp && sudo -n ip netns exec gmu_iso sudo -n -u $U env DISPLAY=:0 XAUTHORITY=/run/user/$UID_/gdm/Xauthority \
+    XDG_RUNTIME_DIR=/run/user/$UID_ HOME=$HOME GMUPNP_AUTOTEST=1 GMUPNP_MODE=fake \
+    LD_LIBRARY_PATH="$HOME/run/gmupnp/assets:/opt/gmrunner-libs" timeout -k 5 300 strace -f -qq -e trace=connect,sendto,sendmsg,bind \
+    -o /tmp/gmupnp_strace.txt ./GMUPnP > ~/run/gmupnp.runner.log 2>&1 </dev/null
+echo "exit code: $?"
+echo "addresses in connect/sendto/sendmsg/bind:"
+grep -o 'sin_addr=inet_addr("[^"]*")\|sin6_addr, "[^"]*"\|inet_pton(AF_INET6\?, "[^"]*"\|sun_path="[^"]*"' /tmp/gmupnp_strace.txt | sort | uniq -c
+echo "calls: $(grep -c . /tmp/gmupnp_strace.txt)"
+grep -v '127.0.0.1\|0.0.0.0\|AF_UNIX\|AF_NETLINK\|"::"\|::1\|resumed>\|exited\|killed' /tmp/gmupnp_strace.txt | grep -E 'connect|sendto|sendmsg|bind' | head -5 | sed 's/^/OTHER: /'
+sudo -n ip netns del gmu_iso; rm -f /tmp/gmupnp_strace.txt
+VM
+    cat "$OUT/linux.txt"
 else
     scp -q tools/linux/router_sim.sh ubuntuvm:gmupnp_router/ 2>/dev/null
     ssh ubuntuvm "ROUTER=$ROUTER SHOTS=${SHOTS:-} bash -s" > "$OUT/linux.txt" 2>&1 <<'VM'

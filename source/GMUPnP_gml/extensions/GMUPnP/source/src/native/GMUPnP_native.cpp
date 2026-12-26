@@ -15,6 +15,9 @@
 #include "upnp_pcp.h"
 
 #include <miniupnpc.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <miniwget.h>
 #include <upnpcommands.h>
 #include <upnperrors.h>
@@ -55,7 +58,13 @@ namespace
 {
 constexpr const char* GMUPNP_VERSION = "1.0.0";
 constexpr std::size_t MAX_PENDING = 64;
+// Lifetime 0 means this. Phones are often stopped without running the final function, so there a port the game
+// forgot is closed by the router 10 minutes later instead of an hour; it is renewed every 5 minutes while the game runs.
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+constexpr int DEFAULT_LIFETIME = 600;
+#else
 constexpr int DEFAULT_LIFETIME = 3600;
+#endif
 constexpr int MAX_LIFETIME = 604800;      // a week: the most UPnP allows
 constexpr int DEFAULT_TIMEOUT_MS = 2000;
 constexpr int ROUTER_OP_MS = 3000;        // one PCP / NAT-PMP exchange

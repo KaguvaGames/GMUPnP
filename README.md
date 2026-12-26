@@ -9,7 +9,7 @@ open ports, and closes the ones it opened when the game ends. Every function sta
 - **All three ways routers offer:** UPnP IGD (most home routers), PCP (RFC 6887) and NAT-PMP (RFC 6886, mostly Apple
   routers and some others). GMUPnP tries them together and uses the first that works. UPnP IGD comes from
   [miniupnpc](http://miniupnp.free.fr) and NAT-PMP from libnatpmp (both BSD); the PCP client is GMUPnP's own.
-- **Nothing to look after:** each port is opened with a lifetime (an hour by default) and renewed before it runs out
+- **Nothing to look after:** each port is opened with a lifetime (an hour by default, 10 minutes on phones) and renewed before it runs out
   while the game runs. If the router forgets it, the game is told. When the game ends, GMUPnP closes every port it opened.
 - **Never blocks the game:** requests run on a thread of their own. Each one calls its callback once with a result struct,
   also when it fails: no polling.
@@ -59,8 +59,9 @@ The extension adds what each platform needs:
 
 - **On phones a port can outlive the game.** iOS never ends an app through `game_end`, and Android often stops apps
   without warning. Then GMUPnP's final function doesn't run, and the port stays open on the router until its lifetime
-  runs out (an hour by default; the self-test saw this on the iOS simulator and the Android emulator). Call `upnp_remove_all` when the player
-  stops hosting, and give a shorter lifetime (say 600 seconds) on phones. GMUPnP renews it while the game runs.
+  runs out (the self-test saw this on the iOS simulator and the Android emulator). So on Android and iOS a port asked
+  for with lifetime 0 lasts 10 minutes, not an hour as elsewhere, and GMUPnP renews it every 5 minutes while the game
+  runs. Call `upnp_remove_all` when the player stops hosting.
 - **The first request takes up to 2 seconds:** the router search waits that long for answers (`UpnpOptions.timeout_ms`).
   Later requests take tens of milliseconds. Call `upnp_discover` early, for example when the host menu opens.
 - **An open port is not always enough.** If `result.double_nat` is true, the router's own outside address is private
@@ -84,6 +85,21 @@ network really opens ports on your router** (and closes them when you quit).
 `tools/linux/router_sim.sh`. Nothing ever touched the testers' own home router: the tests on the other machines reached
 the simulated router only by HTTP through an SSH tunnel, with the router search and PCP/NAT-PMP switched off.
 
+**The real phones tested against a small fake router inside the app,** never the home router they were connected to.
+In `mode=fake` the self-test starts `scr_fake_router` on the phone itself: a minimal UPnP IGD (a raw TCP server in GML
+that answers the description and the SOAP actions GMUPnP uses) and a PCP / NAT-PMP responder on UDP port 5351, both on
+127.0.0.1. Every request names that address (`igd_url` and `gateway`), so GMUPnP sends no search and no packet to the
+router. This was checked before the phones: on Linux the same build ran in a network namespace that has only loopback,
+under strace, and every address the game sent to or connected to was 127.0.0.1 (or a local Unix socket). On the Android
+emulator, Android's own traffic counter for the app showed 312 packets sent and 304 received, the same both ways as
+loopback traffic is; the 8 extra sent are the self-test's own PCP and NAT-PMP probes to 127.0.0.1 before the fake router
+starts (328 bytes, exactly 4 of each). It proves GMUPnP's requests and answers work on the phones; how a real router
+behaves is still only tested with miniupnpd.
+
+On Android the self-test APK must not be debuggable: GameMaker 2024.14's runner aborts as soon as GML opens a UDP socket
+in a debuggable app (Android's JNI checks catch a wrong return type in its `AcquireMulticastLock` call), and the fake
+router needs one. `tools/windows/apk.ps1` builds it non-debuggable unless given `-Debuggable`.
+
 1. **The native core** (`tests/core`, Linux, inside the simulated network): every request with all three router types,
    and real UDP and TCP packets sent from the simulated internet to the outside address arrived at the device through
    each mapping and stopped after it was closed. Also: a port taken by another device (Conflict, and the automatic next
@@ -102,6 +118,10 @@ the simulated router only by HTTP through an SSH tunnel, with the router search 
 | macOS (Mac mini, Apple silicon) | IGD through the tunnel | 108 | 0 | yes |
 | iOS (simulator) | IGD through the tunnel | 108 | 0 | **no**: iOS apps don't quit (see above) |
 | Android (emulator, arm64) | IGD through the tunnel | 108 | 0 | **no**: the app was stopped without running it (see above) |
+| Linux, `mode=fake`, network with only loopback | the fake router in the app: IGD, PCP and NAT-PMP | 212 | 0 | - (none left open) |
+| Android emulator, `mode=fake` | the fake router in the app: IGD, PCP and NAT-PMP | 212 | 0 | - (none left open) |
+| **iPhone 13** (real phone) | the fake router in the app: IGD, PCP and NAT-PMP | 212 | 0 | - (none left open) |
+| **Pixel 9** (real phone) | the fake router in the app: IGD, PCP and NAT-PMP | 212 | 0 | - (none left open) |
 | HTML5 (Chromium, the Claude app's browser) | none: every call answers NotSupported and still calls back | 19 | 0 | - |
 
 All are VM builds of GameMaker 2024.14.4.268. The HTML5 page ran hidden, so its frames were driven by a timer instead of
@@ -121,7 +141,11 @@ virtual network.
 | Answer "no router" (`timeout_ms` 500, nothing listening) | 252 ms |
 | Through two SSH tunnels (macOS to the router): find it by `igd_url`, then open a port | 514 ms, then 94 ms |
 
-**Never tried:** real routers (of any brand), real phones, Wi-Fi networks with several routers, IPv6 (GMUPnP opens IPv4
+On the phones and with `mode=fake`, a request answered by the fake router takes 17 to 100 ms (iPhone 13 and Pixel 9
+alike: finding it 17 ms for NAT-PMP, about 50 ms for PCP, 100 ms for UPnP IGD; opening a port 33 ms), mostly the wait for the game's next frame,
+since the fake router runs in the game's own network events.
+
+**Never tried:** real routers (of any brand), real phones talking to a real router, Wi-Fi networks with several routers, IPv6 (GMUPnP opens IPv4
 ports only), YYC builds, consoles.
 
 ## Building the native part

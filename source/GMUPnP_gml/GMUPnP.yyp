@@ -32,6 +32,7 @@
     {"id":{"name":"ExtensionCore_exports","path":"scripts/ExtensionCore_exports/ExtensionCore_exports.yy",},},
     {"id":{"name":"GMUPnP_API","path":"scripts/GMUPnP_API/GMUPnP_API.yy",},},
     {"id":{"name":"scr_demo","path":"scripts/scr_demo/scr_demo.yy",},},
+    {"id":{"name":"scr_fake_router","path":"scripts/scr_fake_router/scr_fake_router.yy",},},
     {"id":{"name":"scr_tests","path":"scripts/scr_tests/scr_tests.yy",},},
     {"id":{"name":"fnt_demo","path":"fonts/fnt_demo/fnt_demo.yy",},},
     {"id":{"name":"obj_app","path":"objects/obj_app/obj_app.yy",},},
