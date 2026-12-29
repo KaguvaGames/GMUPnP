@@ -174,19 +174,19 @@ in the repository, so you don't need to build anything to use GMUPnP.
 
 ## How it compares
 
-Checked on 25 December 2026. GameMaker has no way of its own to open router ports. Kaguva Games' other networking
+Checked on 25 December 2026. GameMaker has no way of its own to open router ports. Kaguva's other networking
 extensions (GMWebRTC and others) cross NATs with STUN and relays, which is a different method.
 The only other GameMaker asset for this that we found is old and no longer kept up. We didn't test it, so we don't
 compare features.
 
 ## Support
 
-GMUPnP is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games on
+GMUPnP is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva on
 Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
 
 ## Licence
 
-Free for any purpose, also in games you sell, with one line in the credits: "Uses GMUPnP by Kaguva Games". See
+Free for any purpose, also in games you sell, with one line in the credits: "Uses GMUPnP by Kaguva". See
 [LICENSE](LICENSE).
 
 GMUPnP isn't made or endorsed by the authors of miniupnpc, libnatpmp or miniupnpd, or by YoYo Games. Other people's work

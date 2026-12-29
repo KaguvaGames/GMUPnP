@@ -245,5 +245,5 @@ function demo_draw() {
     }
     draw_set_colour(#7f8ba0);
     demo_say(24, 640, upnp_get_version(), DEMO_SMALL, 1230);
-    demo_say(24, 666, "Keys 1-7 press the buttons. Ports this game opened close when it ends. Uses GMUPnP by Kaguva Games.", DEMO_SMALL, 1230);
+    demo_say(24, 666, "Keys 1-7 press the buttons. Ports this game opened close when it ends. Uses GMUPnP by Kaguva.", DEMO_SMALL, 1230);
 }
