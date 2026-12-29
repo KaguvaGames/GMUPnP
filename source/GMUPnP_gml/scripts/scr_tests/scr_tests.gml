@@ -493,7 +493,8 @@ function test_add_demo() {
         test_same(D.answers, D.pressed, "an answer for each");
         test_ok(array_length(D.log) >= D.pressed, "a log line for each");
         if (test_router_mode()) test_ok(D.ok_count >= 5, "router buttons succeeded: " + string(D.ok_count));
-        else test_ok(D.ok_count == 0 || test_web(), "offline: nothing succeeds");
+        // offline only "Close all" succeeds: nothing was open
+        else test_ok(D.ok_count <= 1 || test_web(), "offline: nothing else succeeds: " + string(D.ok_count));
     }, function() {
         // press the next button when the last one has its answer
         var T = global.test, D = global.demo;
